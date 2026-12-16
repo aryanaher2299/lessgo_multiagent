@@ -1,0 +1,8 @@
+Django>=5.0
+django-cors-headers
+python-dotenv
+google-genai
+pydantic
+supabase
+redis
+gunicorn
