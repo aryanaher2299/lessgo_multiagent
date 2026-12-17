@@ -28,7 +28,7 @@ CORS_ALLOWED_ORIGINS = [o for o in os.getenv("CORS_ALLOWED_ORIGINS", "http://loc
 
 # External services
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-2.5-flash-lite")
+GEMINI_MODEL = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 SUPABASE_URL = os.getenv("SUPABASE_URL")
 SUPABASE_ANON_KEY = os.getenv("SUPABASE_ANON_KEY")
 SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY")
@@ -38,6 +38,8 @@ REDIS_URL = os.getenv("REDIS_URL", "redis://localhost:6379/0")
 RECENT_TRIPS_MAX = 10                      # trips remembered per user
 RECENT_TRIPS_TTL_SECONDS = 60 * 60 * 24 * 90
 PLAN_LIMIT_PER_HOUR = 5                    # each plan = ~6 LLM calls, so cap it
+GUEST_LIMIT_PER_HOUR = int(os.getenv("GUEST_LIMIT_PER_HOUR", "3"))   # public demo, per visitor IP
+GUEST_LIMIT_PER_DAY = int(os.getenv("GUEST_LIMIT_PER_DAY", "60"))    # public demo, all visitors
 
 LOGGING = {
     "version": 1,
