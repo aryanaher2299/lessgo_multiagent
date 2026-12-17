@@ -9,4 +9,5 @@ urlpatterns = [
     path("itineraries", views.itineraries),  # GET = list mine, POST = generate a new one
     path("itineraries/<uuid:itinerary_id>", views.itinerary_detail),
     path("recent", views.recent),
+    path("demo/stream", views.demo_stream),  # public guest demo, streams agent events
 ]

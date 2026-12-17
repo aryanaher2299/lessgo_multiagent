@@ -55,3 +55,25 @@ def allow_plan_request(user_id: str) -> bool:
         return count <= settings.PLAN_LIMIT_PER_HOUR
     except redis.RedisError:
         return True  # fail open
+
+
+def allow_guest_request(client_ip: str) -> tuple[bool, str]:
+    """Guest demo limits: a few plans per visitor per hour, plus a global daily cap
+    so a public demo can never run up the Gemini bill. Fails CLOSED: no Redis, no demo."""
+    ip_key = f"ratelimit:guest:{client_ip}"
+    day_key = "ratelimit:guest:global"
+    try:
+        pipe = _r().pipeline()
+        pipe.set(ip_key, 0, ex=3600, nx=True)
+        pipe.incr(ip_key)
+        pipe.set(day_key, 0, ex=86400, nx=True)
+        pipe.incr(day_key)
+        _, ip_count, _, day_count = pipe.execute()
+    except redis.RedisError:
+        log.warning("redis unavailable: guest demo disabled", exc_info=True)
+        return False, "demo is temporarily unavailable"
+    if ip_count > settings.GUEST_LIMIT_PER_HOUR:
+        return False, "you have used your demo plans for this hour, try again later"
+    if day_count > settings.GUEST_LIMIT_PER_DAY:
+        return False, "the demo has reached its daily limit, try again tomorrow"
+    return True, ""

@@ -7,7 +7,8 @@ Every "agent" is the same Gemini model with a different system prompt.
 """
 import json
 import logging
-from concurrent.futures import ThreadPoolExecutor
+import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import lru_cache
 
 from django.conf import settings
@@ -59,10 +60,16 @@ def _llm(system: str, user: str, *, schema=None, json_mode: bool = False):
         response_mime_type="application/json" if (schema or json_mode) else "text/plain",
         response_schema=schema,
     )
-    try:
-        resp = _client().models.generate_content(model=settings.GEMINI_MODEL, contents=user, config=config)
-    except Exception as e:  # network, quota, bad key...
-        raise AgentError(str(e)) from e
+    for attempt in range(3):
+        try:
+            resp = _client().models.generate_content(model=settings.GEMINI_MODEL, contents=user, config=config)
+            break
+        except Exception as e:  # network, quota, bad key...
+            # 503 "high demand" is common and temporary, so retry it with a short backoff.
+            if "503" in str(e) and attempt < 2:
+                time.sleep(2 * (attempt + 1))
+                continue
+            raise AgentError(str(e)) from e
     out = resp.parsed if schema else resp.text
     if not out:
         raise AgentError("empty model response")
@@ -116,13 +123,33 @@ def _synthesize(request: str, notes: list[tuple[str, str]], recent: list) -> Iti
     return _llm(system, f"Request: {_with_history(request, recent)}\n\nSpecialist notes:\n{joined}", schema=Itinerary)
 
 
-def plan_trip(request: str, recent: list | tuple = ()) -> dict:
-    """Public entry point. Returns the itinerary as a plain dict (ready for JSON / Supabase)."""
+def plan_trip_events(request: str, recent: list | tuple = ()):
+    """Same pipeline as plan_trip, but yields an event as each agent starts and finishes,
+    so a frontend can watch the agents work live (used by the guest demo stream)."""
     recent = list(recent)
+    yield {"type": "agent_start", "agent": "planner"}
     subtasks = _plan(request, recent)
-    # MEMORIZE: ThreadPoolExecutor + pool.map = parallel specialists (they mostly wait on the network).
+    yield {"type": "plan", "subtasks": subtasks}
+    for s in subtasks:
+        yield {"type": "agent_start", "agent": s["worker"], "task": s["task"]}
+    notes = []
     with ThreadPoolExecutor(max_workers=len(subtasks)) as pool:
-        notes = [(n, t) for n, t in pool.map(_run_worker, subtasks) if t]
+        futures = [pool.submit(_run_worker, s) for s in subtasks]
+        for f in as_completed(futures):  # report each specialist the moment it finishes
+            name, text = f.result()
+            yield {"type": "agent_done", "agent": name, "ok": bool(text), "output": text or ""}
+            if text:
+                notes.append((name, text))
     if not notes:
         raise AgentError("all specialist agents failed")
-    return _synthesize(request, notes, recent).model_dump()
+    yield {"type": "agent_start", "agent": "synthesizer"}
+    itinerary = _synthesize(request, notes, recent).model_dump()
+    yield {"type": "itinerary", "itinerary": itinerary}
+
+
+def plan_trip(request: str, recent: list | tuple = ()) -> dict:
+    """Public entry point. Returns the itinerary as a plain dict (ready for JSON / Supabase)."""
+    for event in plan_trip_events(request, recent):
+        if event["type"] == "itinerary":
+            return event["itinerary"]
+    raise AgentError("pipeline ended without an itinerary")
